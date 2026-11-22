@@ -16,6 +16,26 @@ interface SavedAnalysis {
   result: AnalyzeResult;
 }
 
+interface RazorpayCheckoutOptions {
+  key: string;
+  subscription_id: string;
+  name: string;
+  description: string;
+  prefill?: { email?: string };
+  handler: (response: {
+    razorpay_payment_id: string;
+    razorpay_subscription_id: string;
+    razorpay_signature: string;
+  }) => void;
+  theme?: { color: string };
+}
+
+declare global {
+  interface Window {
+    Razorpay: new (options: RazorpayCheckoutOptions) => { open(): void };
+  }
+}
+
 const HISTORY_KEY = "jobfit-ai-analysis-history";
 const MAX_HISTORY_ITEMS = 10;
 
@@ -144,10 +164,44 @@ export default function Home() {
       setError(data.detail || "Unable to start checkout.");
       return;
     }
-    window.location.assign(data.url);
+
+    if (!window.Razorpay) {
+      await new Promise<void>((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "https://checkout.razorpay.com/v1/checkout.js";
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error("Unable to load Razorpay Checkout."));
+        document.body.appendChild(script);
+      });
+    }
+
+    const checkout = new window.Razorpay({
+      key: data.keyId,
+      subscription_id: data.subscriptionId,
+      name: "JobFit AI",
+      description: "JobFit Pro monthly subscription",
+      prefill: { email: userEmail || undefined },
+      theme: { color: "#ededed" },
+      handler: async (payment) => {
+        const verifyResponse = await fetch("/api/billing/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payment),
+        });
+        if (!verifyResponse.ok) {
+          setError("Payment completed, but activation is pending. Please contact support.");
+          return;
+        }
+        setPlan("pro");
+        setBillingMessage("Subscription activated.");
+        window.history.replaceState({}, "", "/");
+      },
+    });
+    checkout.open();
   }
 
   async function openBillingPortal() {
+    if (!window.confirm("Cancel your JobFit Pro subscription?")) return;
     setError(null);
     const response = await fetch("/api/billing/portal", { method: "POST" });
     const data = await response.json();
@@ -155,7 +209,10 @@ export default function Home() {
       setError(data.detail || "Unable to open billing settings.");
       return;
     }
-    window.location.assign(data.url);
+    if (data.cancelled) {
+      setPlan("free");
+      setBillingMessage("Subscription cancelled.");
+    }
   }
 
   return (
@@ -179,7 +236,7 @@ export default function Home() {
             </button>
             {userEmail && (
               <button type="button" onClick={openBillingPortal} className="secondary-button hidden px-3.5 py-2 sm:inline-flex">
-                Billing
+                Cancel plan
               </button>
             )}
             <button type="button" onClick={handleReset} className="secondary-button px-3.5 py-2">
@@ -192,7 +249,7 @@ export default function Home() {
               <div className="hidden items-center gap-2 sm:flex">
                 {plan === "pro" ? (
                   <button type="button" onClick={openBillingPortal} className="primary-button px-3.5 py-2">
-                    Manage billing
+                    Cancel plan
                   </button>
                 ) : (
                   <button type="button" onClick={openCheckout} className="primary-button px-3.5 py-2">

@@ -1,15 +1,16 @@
-import Stripe from "stripe";
+import Razorpay from "razorpay";
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 
 export const runtime = "nodejs";
 
 export async function POST() {
-  const secretKey = process.env.STRIPE_SECRET_KEY;
-  const priceId = process.env.STRIPE_PRO_PRICE_ID;
-  if (!secretKey || !priceId) {
+  const keyId = process.env.RAZORPAY_KEY_ID;
+  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  const planId = process.env.RAZORPAY_PRO_PLAN_ID;
+  if (!keyId || !keySecret || !planId) {
     return NextResponse.json(
-      { detail: "Stripe billing is not configured." },
+      { detail: "Razorpay billing is not configured." },
       { status: 503 }
     );
   }
@@ -20,23 +21,17 @@ export async function POST() {
     return NextResponse.json({ detail: "Sign in to manage billing." }, { status: 401 });
   }
 
-  const stripe = new Stripe(secretKey);
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-  const checkout = await stripe.checkout.sessions.create({
-    mode: "subscription",
-    line_items: [{ price: priceId, quantity: 1 }],
-    customer_email: user.email,
-    metadata: { supabase_user_id: user.id },
-    subscription_data: {
-      metadata: { supabase_user_id: user.id },
-    },
-    success_url: `${appUrl}/?billing=success`,
-    cancel_url: `${appUrl}/?billing=cancelled`,
+  const razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
+  const subscription = await razorpay.subscriptions.create({
+    plan_id: planId,
+    total_count: 120,
+    quantity: 1,
+    customer_notify: 1,
+    notes: { supabase_user_id: user.id },
   });
 
-  if (!checkout.url) {
-    return NextResponse.json({ detail: "Unable to start checkout." }, { status: 500 });
-  }
-
-  return NextResponse.json({ url: checkout.url });
+  return NextResponse.json({
+    subscriptionId: subscription.id,
+    keyId,
+  });
 }
